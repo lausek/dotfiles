@@ -14,7 +14,7 @@ Every change follows this loop. A repo's own CLAUDE.md wins where it is more spe
 2. **Worktree**: implement in a new worktree under `.claude/worktrees/` on a `<type>/<summary>` branch, e.g. `fix/tiles-loading`. Types: `feat`, `fix`, `perf`, `refac`, `chore`, `docs`, `test`. The base branch only changes through merged PRs; in the personal repos, a push to it deploys.
 3. **Ticket**: if the change has one, read it before implementing: an Azure DevOps work item in process.science repos, a GitHub issue in personal repos.
 4. **Implement** until the checks from the repo's CLAUDE.md pass and the user is satisfied.
-5. **Ship** with `/ship`: one PR per change against the base branch. PRs are squash-merged, so the PR title becomes the commit on the base branch.
+5. **Deliver** with `/deliver`: one PR per change against the base branch. PRs are squash-merged, so the PR title becomes the commit on the base branch.
 
 ### Commit and PR titles
 

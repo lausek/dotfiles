@@ -1,12 +1,12 @@
 [project]
-name = "git-ship"
+name = "git-deliver"
 version = "0.1.0"
 description = "Validate a branch with an AI review and your checks in a disposable worktree, then push and open a PR"
 requires-python = ">=3.10"
 dependencies = ["rich>=13"]
 
 [project.scripts]
-git-ship = "git_ship.cli:main"
+git-deliver = "git_deliver.cli:main"
 
 [build-system]
 requires = ["hatchling"]

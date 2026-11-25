@@ -5,7 +5,7 @@ from pathlib import Path
 from .agent import Agent
 from .config import read_config_file, write_config_file
 from .models import Detection
-from .shell import ShipError
+from .shell import DeliverError
 from .ui import Ui
 
 Approve = Callable[[str], bool]
@@ -22,7 +22,7 @@ def resolve_checks(
     saved = data.get("checks")
     sources = data.get("sources") or {}
     if saved is not None and not (isinstance(saved, list) and all(isinstance(c, str) for c in saved)):
-        raise ShipError(f'"checks" in {config_file} must be a list of commands')
+        raise DeliverError(f'"checks" in {config_file} must be a list of commands')
     current = data.get("detection") == DETECTION_VERSION and fingerprint(checkout, sources) == sources
     if saved is not None and not force and current:
         ui.skip("detect", f"saved in {config_file.name}")
@@ -37,7 +37,7 @@ def resolve_checks(
         ui.log("  (none found)")
 
     if detection.checks != saved and not approve(f"save these checks to {config_file}?"):
-        raise ShipError(f"aborted - you can write the checks into {config_file} yourself")
+        raise DeliverError(f"aborted - you can write the checks into {config_file} yourself")
 
     sources = fingerprint(checkout, detection.sources)
     write_config_file(

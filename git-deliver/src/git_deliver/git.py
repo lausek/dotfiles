@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .shell import ShipError, run, try_run
+from .shell import DeliverError, run, try_run
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,7 @@ class Git:
         try:
             # diff3 shows the common ancestor in the markers, which makes the intent of both sides clear.
             self("-c", "merge.conflictStyle=diff3", "merge", "-q", "--no-commit", "--no-ff", rev)
-        except ShipError:
+        except DeliverError:
             conflicted = self.unmerged()
             if conflicted:
                 return conflicted
@@ -64,7 +64,7 @@ class Git:
 @contextmanager
 def worktree(repo: Git) -> Iterator[Git]:
     """A detached checkout of HEAD that is removed afterwards, whatever happens."""
-    with tempfile.TemporaryDirectory(prefix="git-ship-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="git-deliver-") as tmp:
         path = Path(tmp) / "wt"
         repo("worktree", "add", "-q", "--detach", str(path), "HEAD")
         try:

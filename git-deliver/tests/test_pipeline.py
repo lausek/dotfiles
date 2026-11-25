@@ -7,20 +7,20 @@ import unittest.mock
 from collections.abc import Sequence
 from pathlib import Path
 
-from git_ship import shell
-from git_ship.checks import fingerprint, resolve_checks
-from git_ship.cli import (
+from git_deliver import shell
+from git_deliver.checks import fingerprint, resolve_checks
+from git_deliver.cli import (
     given_answers,
     keep_fixes,
     needs_decision,
     prompt_decision,
     untested_warning,
 )
-from git_ship.config import Config
-from git_ship.git import Git, worktree
-from git_ship.hosts import AzureDevOps, GitHub, detect_host
-from git_ship.memory import Memory
-from git_ship.models import (
+from git_deliver.config import Config
+from git_deliver.git import Git, worktree
+from git_deliver.hosts import AzureDevOps, GitHub, detect_host
+from git_deliver.memory import Memory
+from git_deliver.models import (
     Assessment,
     Change,
     Check,
@@ -30,21 +30,21 @@ from git_ship.models import (
     Review,
     Ticket,
 )
-from git_ship.pipeline import (
+from git_deliver.pipeline import (
     Clock,
     Run,
-    Shipped,
+    Delivered,
     Target,
     ci_step,
     merge_step,
     plan,
     review_step,
     select_fixes,
-    ship_pipeline,
+    deliver_pipeline,
 )
-from git_ship.report import fit, with_assessment
-from git_ship.shell import NeedsDecision, ShipError
-from git_ship.ui import PlainUi, PlannedStep, Progress
+from git_deliver.report import fit, with_assessment
+from git_deliver.shell import NeedsDecision, DeliverError
+from git_deliver.ui import PlainUi, PlannedStep, Progress
 
 BUG = Finding(file="m.py", line=2, summary="off by one", needs_user=False)
 DECISION = Finding(file="m.py", line=5, summary="should this raise?", needs_user=True)
@@ -163,7 +163,7 @@ class PipelineTest(unittest.TestCase):
         )
 
     def memory(self) -> Memory:
-        return Memory(self.repo.cwd / ".git" / "ship-state.json", "feature")
+        return Memory(self.repo.cwd / ".git" / "deliver-state.json", "feature")
 
     def diverge(self, ours: str = "ours", theirs: str = "theirs"):
         """Puts the repo on a branch whose change to `a` conflicts with main's."""
@@ -177,9 +177,9 @@ class PipelineTest(unittest.TestCase):
         self.repo("commit", "-qm", "theirs")
         self.repo("checkout", "-q", "feature")
 
-    def ship(
+    def deliver(
         self, wt: Git, agent: FakeAgent, checks=(), host=None, decide=None, open_pr=None, context: str = ""
-    ) -> Shipped:
+    ) -> Delivered:
         target = Target(
             branch="b",
             host=host,
@@ -187,14 +187,14 @@ class PipelineTest(unittest.TestCase):
             resolve_checks=lambda: Detection(checks=list(checks), sources=[]),
             open_pr=open_pr or (lambda assessment: "url"),
         )
-        wt("fetch", "-q", "origin", "main")  # as ship does before the pipeline
-        return ship_pipeline(self.make_run(wt, agent, decide, context), target, FakeClock())
+        wt("fetch", "-q", "origin", "main")  # as deliver does before the pipeline
+        return deliver_pipeline(self.make_run(wt, agent, decide, context), target, FakeClock())
 
     def test_auto_fixes_are_committed_and_only_the_fix_is_reviewed_again(self):
         with worktree(self.repo) as wt:
             start = wt("rev-parse", "HEAD")
             agent = FakeAgent(wt.cwd, [[BUG]])
-            self.ship(wt, agent)
+            self.deliver(wt, agent)
             self.assertEqual(wt.subjects("HEAD~1..HEAD"), ["fix: address review findings"])
             self.assertEqual(agent.since_per_round, [None, start])
             self.assertEqual(self.repo("rev-parse", "b"), wt("rev-parse", "HEAD"))
@@ -203,7 +203,7 @@ class PipelineTest(unittest.TestCase):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [[BUG], [DECISION], [BUG, DECISION]])
             prs = []
-            self.ship(
+            self.deliver(
                 wt, agent, host=FakeHost([]), decide=answer("let it crash"),
                 open_pr=lambda assessment: prs.append(assessment) or "url",
             )
@@ -213,47 +213,47 @@ class PipelineTest(unittest.TestCase):
     def test_kept_findings_are_not_fixed_and_remembered(self):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [[BUG, DECISION]])
-            self.ship(wt, agent, decide=answer("keep"))
+            self.deliver(wt, agent, decide=answer("keep"))
             self.assertEqual(self.memory().kept(), [DECISION])
             self.assertNotIn("should this raise", agent.fixes[0])
 
     def test_the_fixer_gets_the_authors_answer(self):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [[DECISION]])
-            self.ship(wt, agent, decide=answer("let it crash"))
+            self.deliver(wt, agent, decide=answer("let it crash"))
             self.assertIn("should this raise?", agent.fixes[0])
             self.assertIn("The author answered, do what the answer says: let it crash", agent.fixes[0])
 
     def test_gives_up_after_rounds(self):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [])
-            with self.assertRaisesRegex(ShipError, "'false' still failing after 2 fix rounds"):
-                self.ship(wt, agent, checks=["false"])
+            with self.assertRaisesRegex(DeliverError, "'false' still failing after 2 fix rounds"):
+                self.deliver(wt, agent, checks=["false"])
             self.assertEqual(len(agent.fixes), 2)
 
     def test_check_fix_is_reviewed_on_its_own_and_checked_again(self):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [])
             start = wt("rev-parse", "HEAD")
-            self.ship(wt, agent, checks=["true", "test -f fixed"])
+            self.deliver(wt, agent, checks=["true", "test -f fixed"])
             self.assertEqual(wt.subjects("HEAD~1..HEAD"), ["fix: make 'test -f fixed' pass"])
             self.assertEqual(agent.since_per_round, [None, start])
 
     def test_rerun_without_new_commits_does_not_review_again(self):
         with worktree(self.repo) as wt:
-            self.ship(wt, FakeAgent(wt.cwd, [[BUG]]))
+            self.deliver(wt, FakeAgent(wt.cwd, [[BUG]]))
             agent = FakeAgent(wt.cwd, [[BUG]])
-            self.ship(wt, agent)
+            self.deliver(wt, agent)
             self.assertEqual(agent.since_per_round, [])
 
     def test_reviews_in_full_again_when_the_context_changes(self):
         with worktree(self.repo) as wt:
-            self.ship(wt, FakeAgent(wt.cwd, []), context="focus on security")
+            self.deliver(wt, FakeAgent(wt.cwd, []), context="focus on security")
             same = FakeAgent(wt.cwd, [])
-            self.ship(wt, same, context="focus on security")
+            self.deliver(wt, same, context="focus on security")
             self.assertEqual(same.since_per_round, [])
             changed = FakeAgent(wt.cwd, [])
-            self.ship(wt, changed, context="focus on simplicity")
+            self.deliver(wt, changed, context="focus on simplicity")
             self.assertEqual(changed.since_per_round, [None])
 
     def test_reviews_in_full_when_the_reviewed_commit_is_gone(self):
@@ -261,17 +261,17 @@ class PipelineTest(unittest.TestCase):
             (wt.cwd / "new").write_text("new")
             wt("add", "-A")
             wt("commit", "-qm", "new")
-            self.ship(wt, FakeAgent(wt.cwd, []))
+            self.deliver(wt, FakeAgent(wt.cwd, []))
             wt("commit", "-q", "--amend", "-m", "reworded")
             self.repo("branch", "-D", "b")  # the push never forces
             agent = FakeAgent(wt.cwd, [])
-            self.ship(wt, agent)
+            self.deliver(wt, agent)
             self.assertEqual(agent.since_per_round, [None])
 
     def test_check_artifacts_are_not_committed(self):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [])
-            self.ship(wt, agent, checks=["touch artifact; test -f fixed"])
+            self.deliver(wt, agent, checks=["touch artifact; test -f fixed"])
             self.assertEqual(wt("show", "--name-only", "--format=", "HEAD"), "fixed")
 
     def test_review_returns_risk_and_kept_findings(self):
@@ -288,8 +288,8 @@ class PipelineTest(unittest.TestCase):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [])
             host = FakeHost([[pending], [failed], [], [passed]])
-            shipped = self.ship(wt, agent, host=host)
-            self.assertEqual(shipped.ci_checks, [passed])
+            delivered = self.deliver(wt, agent, host=host)
+            self.assertEqual(delivered.ci_checks, [passed])
             self.assertEqual(wt.subjects("HEAD~1..HEAD"), ["fix: make CI pass (build)"])
             self.assertIn("log of build", agent.fixes[0])
             self.assertEqual(len(agent.since_per_round), 2)
@@ -303,7 +303,7 @@ class PipelineTest(unittest.TestCase):
         pending = Check(name="build", state="pending", ref="")
         with worktree(self.repo) as wt:
             host = FakeHost([[pending]] * 100)
-            with self.assertRaisesRegex(ShipError, "still running"):
+            with self.assertRaisesRegex(DeliverError, "still running"):
                 ci_step(self.make_run(wt, FakeAgent(wt.cwd, [])), host, "b", 600, FakeClock())
 
     def test_merge_step_leaves_a_branch_without_conflicts_alone(self):
@@ -336,7 +336,7 @@ class PipelineTest(unittest.TestCase):
         with worktree(self.repo) as wt:
             head = wt("rev-parse", "HEAD")
             agent = ResolvingAgent(wt.cwd, None)
-            with self.assertRaisesRegex(ShipError, "still unresolved after 2 rounds: a"):
+            with self.assertRaisesRegex(DeliverError, "still unresolved after 2 rounds: a"):
                 merge_step(self.make_run(wt, agent), fetch=True)
             self.assertEqual(len(agent.fixes), 3)
             self.assertEqual(wt("rev-parse", "HEAD"), head)
@@ -354,7 +354,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_merge_conflicts_fails_on_unknown_rev(self):
         with worktree(self.repo) as wt:
-            with self.assertRaises(ShipError):
+            with self.assertRaises(DeliverError):
                 wt.merge_conflicts("nope")
             self.assertTrue(wt.is_clean())
 
@@ -379,7 +379,7 @@ class PipelineTest(unittest.TestCase):
             agent = ResolvingAgent(wt.cwd, "both")
             (wt.cwd / "a").write_text("ours")
             wt("commit", "-qam", "ours")
-            self.ship(wt, agent, host=host, open_pr=open_pr)
+            self.deliver(wt, agent, host=host, open_pr=open_pr)
             self.assertEqual(wt.subjects("HEAD~1..HEAD"), ["chore: merge origin/main and resolve conflicts"])
             self.assertEqual(len(agent.kept_per_round), 2)
             self.assertEqual(self.repo("rev-parse", "b"), wt("rev-parse", "HEAD"))
@@ -388,25 +388,25 @@ class PipelineTest(unittest.TestCase):
         pending = Check(name="build", state="pending", ref="")
         with worktree(self.repo) as wt:
             host = FakeHost([[pending]] * 100, conflicts=True)
-            with self.assertRaisesRegex(ShipError, "merges cleanly here"):
-                self.ship(wt, FakeAgent(wt.cwd, []), host=host)
+            with self.assertRaisesRegex(DeliverError, "merges cleanly here"):
+                self.deliver(wt, FakeAgent(wt.cwd, []), host=host)
 
     def test_rerun_on_the_same_commit_reuses_the_review(self):
         with worktree(self.repo) as wt:
             agent = FakeAgent(wt.cwd, [[DECISION]])
-            with self.assertRaisesRegex(ShipError, "aborted"):
-                self.ship(wt, agent, decide=lambda asks: (_ for _ in ()).throw(ShipError("aborted")))
-            self.ship(wt, agent, decide=answer("keep"))
+            with self.assertRaisesRegex(DeliverError, "aborted"):
+                self.deliver(wt, agent, decide=lambda asks: (_ for _ in ()).throw(DeliverError("aborted")))
+            self.deliver(wt, agent, decide=answer("keep"))
             self.assertEqual(len(agent.kept_per_round), 1)
 
     def test_kept_findings_are_remembered_across_runs(self):
         with worktree(self.repo) as wt:
-            self.ship(wt, FakeAgent(wt.cwd, [[DECISION]]), decide=answer("keep"))
+            self.deliver(wt, FakeAgent(wt.cwd, [[DECISION]]), decide=answer("keep"))
             (wt.cwd / "new").write_text("new")
             wt("add", "-A")
             wt("commit", "-qm", "new")
             agent = FakeAgent(wt.cwd, [[DECISION]])
-            self.ship(wt, agent)  # would fail on being asked again
+            self.deliver(wt, agent)  # would fail on being asked again
             self.assertEqual(agent.kept_per_round, [[DECISION]])
 
     def test_fixes_go_onto_the_branch(self):
@@ -416,7 +416,7 @@ class PipelineTest(unittest.TestCase):
             (wt.cwd / "fix").write_text("fix")
             wt("add", "-A")
             wt("commit", "-qm", "fix: x")
-            self.assertEqual(keep_fixes(self.repo, "feature", start, wt("rev-parse", "HEAD")), "ship added 1 commit(s) to feature")
+            self.assertEqual(keep_fixes(self.repo, "feature", start, wt("rev-parse", "HEAD")), "deliver added 1 commit(s) to feature")
             self.assertEqual(self.repo("rev-parse", "HEAD"), wt("rev-parse", "HEAD"))
             self.assertTrue((self.repo.cwd / "fix").exists())
 
@@ -431,8 +431,8 @@ class PipelineTest(unittest.TestCase):
             self.repo("add", "-A")
             self.repo("commit", "-qm", "mine")
             message = keep_fixes(self.repo, "feature", start, wt("rev-parse", "HEAD"))
-            self.assertIn("they are on ship/feature", message.lower())
-            self.assertEqual(self.repo("rev-parse", "ship/feature"), wt("rev-parse", "HEAD"))
+            self.assertIn("they are on deliver/feature", message.lower())
+            self.assertEqual(self.repo("rev-parse", "deliver/feature"), wt("rev-parse", "HEAD"))
             self.assertEqual(self.repo.subjects("HEAD~1..HEAD"), ["mine"])
 
     def test_nothing_to_keep_without_fixes(self):
@@ -450,7 +450,7 @@ class ResolveChecksTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.checkout = Path(self.tmp.name)
-        self.config_file = self.checkout / "ship.json"
+        self.config_file = self.checkout / "deliver.json"
         (self.checkout / "Makefile").write_text("test:\n")
         self.agent = FakeAgent(self.checkout, [])
 
@@ -508,7 +508,7 @@ class ResolveChecksTest(unittest.TestCase):
         self.assertEqual(json.loads(self.config_file.read_text())["base"], "develop")
 
     def test_declining_saves_nothing(self):
-        with self.assertRaises(ShipError):
+        with self.assertRaises(DeliverError):
             self.resolve(approve=lambda q: False)
         self.assertFalse(self.config_file.exists())
 
@@ -543,7 +543,7 @@ class GivenAnswersTest(unittest.TestCase):
         self.assertEqual(given_answers([DECISION, self.OTHER], {1: "x"}, True), ["x", None])
 
     def test_unknown_number_fails(self):
-        with self.assertRaisesRegex(ShipError, "no finding \\[ask-user #3\\]"):
+        with self.assertRaisesRegex(DeliverError, "no finding \\[ask-user #3\\]"):
             given_answers([DECISION], {3: "x"}, True)
 
 
@@ -664,7 +664,7 @@ class TerminalUiTest(unittest.TestCase):
     def make_ui(self):
         from rich.console import Console
 
-        from git_ship.tui import TerminalUi
+        from git_deliver.tui import TerminalUi
 
         ui = TerminalUi(Console(width=60, record=True, file=io.StringIO()))
         ui.plan(plan("main", "b", ["make lint"]))
@@ -697,7 +697,7 @@ class TerminalUiTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("    [ask-user] short") for line in lines))
 
     def test_counts_the_lines_a_wrapped_answer_takes(self):
-        from git_ship.tui import _wrapped_lines
+        from git_deliver.tui import _wrapped_lines
 
         self.assertEqual([_wrapped_lines(cells, 60) for cells in (0, 59, 60, 61, 121)], [1, 1, 1, 2, 3])
 
@@ -771,7 +771,7 @@ class PromptDecisionTest(unittest.TestCase):
             def ask(self, question: str, details=()) -> str:
                 return "a"
 
-        with self.assertRaises(ShipError):
+        with self.assertRaises(DeliverError):
             prompt_decision(Asking(), [DECISION])
 
 
@@ -779,7 +779,7 @@ class PromptDecisionTest(unittest.TestCase):
 class MemoryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.path = Path(self.tmp.name) / "ship-state.json"
+        self.path = Path(self.tmp.name) / "deliver-state.json"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -815,7 +815,7 @@ class MemoryTest(unittest.TestCase):
 
 class ReadOnlyTest(unittest.TestCase):
     def test_allows_reading_the_file_and_its_symlink_target(self):
-        from git_ship.agent import _read_only
+        from git_deliver.agent import _read_only
 
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "real.md"
@@ -857,7 +857,7 @@ class RetryTest(unittest.TestCase):
     def test_does_not_retry_other_failures(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             script, attempts = self._flaky(Path(tmp), 1, "! [rejected] main -> main (non-fast-forward)")
-            with self.assertRaises(ShipError):
+            with self.assertRaises(DeliverError):
                 shell.run("sh", "-c", script)
             self.assertEqual(attempts.read_text().strip(), "1")
 

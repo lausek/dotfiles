@@ -30,7 +30,15 @@ for skill in "$dotfiles"/claude/skills/*/; do
     name=$(basename "$skill")
     link "claude/skills/$name" ~/.claude/skills/"$name"
 done
+# skills renamed or removed in the dotfiles leave dead links behind
+for target in ~/.claude/skills/*; do
+    [[ -L "$target" && ! -e "$target" && "$(readlink "$target")" == "$dotfiles/claude/skills/"* ]] || continue
+    rm "$target"
+    echo "removed dead link $target"
+done
 
 # tools
 command -v uv >/dev/null || { echo "install: uv is missing, see https://docs.astral.sh/uv/" >&2; exit 1; }
-uv tool install -q -e "$dotfiles/git-ship"
+# git-deliver was called git-ship
+if uv tool list 2>/dev/null | grep -q '^git-ship '; then uv tool uninstall -q git-ship; fi
+uv tool install -q -e "$dotfiles/git-deliver"

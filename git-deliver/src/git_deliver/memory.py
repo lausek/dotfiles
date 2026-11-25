@@ -1,11 +1,11 @@
-"""What git-ship remembers between runs, per branch, in `.git/ship-state.json` (per clone, never committed):
+"""What git-deliver remembers between runs, per branch, in `.git/deliver-state.json` (per clone, never committed):
 
 - the last review and the commit it reviewed, so a rerun on the same commit asks about the same findings
   instead of reviewing again
 - the findings you kept, so later reviews of the branch don't report them again
 - up to which commit the branch was reviewed, so each commit is reviewed once
 
-It is only a cache: if the file is unreadable, git-ship starts from scratch.
+It is only a cache: if the file is unreadable, git-deliver starts from scratch.
 """
 
 import json

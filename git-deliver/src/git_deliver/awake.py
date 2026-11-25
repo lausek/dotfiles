@@ -8,10 +8,10 @@ from contextlib import contextmanager
 
 @contextmanager
 def stay_awake() -> Iterator[None]:
-    """Blocks suspend (idle, sleep and lid close) while shipping, like `claude-awake`.
+    """Blocks suspend (idle, sleep and lid close) while delivering, like `claude-awake`.
     The lock is held by a child process and released when it is terminated."""
     if shutil.which("systemd-inhibit") is None:
-        _warn("systemd-inhibit not found, the machine may go to sleep while shipping")
+        _warn("systemd-inhibit not found, the machine may go to sleep while delivering")
         yield
         return
 
@@ -19,8 +19,8 @@ def stay_awake() -> Iterator[None]:
         [
             "systemd-inhibit",
             "--what=idle:sleep:handle-lid-switch",
-            "--who=git-ship",
-            "--why=Shipping a branch",
+            "--who=git-deliver",
+            "--why=Delivering a branch",
             "--mode=block",
             "sleep", "infinity",
         ],
@@ -31,7 +31,7 @@ def stay_awake() -> Iterator[None]:
 
     def warn_if_lost() -> None:
         # systemd-inhibit only exits on its own if it could not take the lock. Watched on the side, so
-        # shipping doesn't wait for it to take the lock.
+        # delivering doesn't wait for it to take the lock.
         lock.wait()
         if not released.is_set():
             _warn(f"could not block sleep: {lock.stderr.read().strip() if lock.stderr else lock.returncode}")
@@ -46,4 +46,4 @@ def stay_awake() -> Iterator[None]:
 
 
 def _warn(message: str) -> None:
-    print(f"ship: warning: {message}", file=sys.stderr)
+    print(f"deliver: warning: {message}", file=sys.stderr)

@@ -6,7 +6,7 @@ from typing import Any, ClassVar, Protocol
 
 from .models import Check, CheckState, PullRequest, Ticket
 from .report import fit
-from .shell import ShipError, run
+from .shell import DeliverError, run
 
 
 class Host(Protocol):
@@ -127,7 +127,7 @@ class AzureDevOps:
         """Build policies of the PR. Other policies (reviewers, work items) are not CI."""
         pr = self._find_pr(branch)
         if pr is None:
-            raise ShipError(f"no open PR for {branch}")
+            raise DeliverError(f"no open PR for {branch}")
         policies = json.loads(self._az("repos", "pr", "policy", "list", "--id", str(pr["id"]), "-o", "json"))
         return [
             self._check(policy, head, pr["project"])

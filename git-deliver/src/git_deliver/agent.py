@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .models import Change, Detection, Finding, PullRequest, Review
-from .shell import ShipError, run
+from .shell import DeliverError, run
 
 READ_ONLY_TOOLS = "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
 
@@ -195,7 +195,7 @@ Stay under {PR_BODY_TARGET} characters."""
         response = json.loads(raw)
         output = response.get("structured_output")
         if response.get("is_error") or output is None:
-            raise ShipError(f"claude returned no structured output: {response.get('result')}")
+            raise DeliverError(f"claude returned no structured output: {response.get('result')}")
         return output
 
 

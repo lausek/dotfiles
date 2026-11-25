@@ -1,11 +1,11 @@
-"""git ship - validate the current branch in a disposable worktree, then push, open a PR and watch CI.
+"""git deliver - validate the current branch in a disposable worktree, then push, open a PR and watch CI.
 
   resolve conflicts -> detect checks -> review -> checks -> push -> PR -> CI (GitHub or Azure DevOps)
 
 When a step fixes something, the fix is committed and the pipeline starts over from the top.
 
 On the first run, claude detects the local checks (install, lint, tests) and saves them to
-.git/ship.json. They are detected again when the files they came from change.
+.git/deliver.json. They are detected again when the files they came from change.
 """
 
 import argparse
@@ -23,15 +23,15 @@ from .git import Git, worktree
 from .hosts import Host, detect_host
 from .memory import Memory
 from .models import Assessment, Change, Check, Detection, Finding, Ticket
-from .pipeline import Answer, Decide, Run, Target, numbered, plan, ship_pipeline
+from .pipeline import Answer, Decide, Run, Target, numbered, plan, deliver_pipeline
 from .report import with_assessment
-from .shell import NeedsDecision, ShipError, run
+from .shell import NeedsDecision, DeliverError, run
 from .ui import PlainUi, PlannedStep, Ui
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        prog="git ship", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="git deliver", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
         "-y", "--yes", action="store_true",
@@ -59,7 +59,7 @@ def main() -> int:
     ui = _ui(args.plain)
     try:
         with stay_awake():
-            ship(
+            deliver(
                 ui=ui,
                 decide=_decider(args, ui),
                 approve=accept if args.yes else lambda question: confirm(ui, question),
@@ -68,10 +68,10 @@ def main() -> int:
                 context=args.context.strip(),
             )
     except NeedsDecision as error:
-        print(f"ship: {error}", file=sys.stderr)
+        print(f"deliver: {error}", file=sys.stderr)
         return 2
-    except ShipError as error:
-        print(f"ship: {error}", file=sys.stderr)
+    except DeliverError as error:
+        print(f"deliver: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
@@ -79,7 +79,7 @@ def main() -> int:
 
 
 def _ui(plain: bool) -> Ui:
-    """The live step list only on an interactive terminal. Agents like the /ship skill and anything else
+    """The live step list only on an interactive terminal. Agents like the /deliver skill and anything else
     reading the output run without one and get the plain log."""
     if not plain and _interactive():
         from .tui import TerminalUi
@@ -108,7 +108,7 @@ def _answer(value: str) -> tuple[int, str]:
     return int(number), text.strip()
 
 
-def ship(
+def deliver(
     ui: Ui, decide: Decide, approve: Approve, redetect: bool, ticket_id: str | None, context: str
 ) -> None:
     repo = Git(Path(run("git", "rev-parse", "--show-toplevel")))
@@ -118,10 +118,10 @@ def ship(
     remote_url = repo("remote", "get-url", "origin")
     host = detect_host(remote_url, repo.cwd)
 
-    memory = Memory(config_file.with_name("ship-state.json"), branch)
+    memory = Memory(config_file.with_name("deliver-state.json"), branch)
     memory.forget_other_branches(repo("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines())
 
-    # Where the worktree started and where ship got to in it, set once the worktree exists.
+    # Where the worktree started and where deliver got to in it, set once the worktree exists.
     start: str | None = None
     head: str | None = None
     try:
@@ -146,7 +146,7 @@ def ship(
                     open_pr=lambda assessment: open_pr(ui, host, validation, assessment, branch, config.base),
                 )
                 try:
-                    shipped = ship_pipeline(validation, target)
+                    delivered = deliver_pipeline(validation, target)
                 finally:
                     head = wt("rev-parse", "HEAD")
     finally:
@@ -159,7 +159,7 @@ def ship(
 
     if host is None:
         print(f"unknown host for {remote_url} - pushed, open the PR yourself")
-    warning = untested_warning(shipped.detection, host, config, shipped.ci_checks)
+    warning = untested_warning(delivered.detection, host, config, delivered.ci_checks)
     if warning:
         print(f"\nwarning: {warning}", file=sys.stderr)
 
@@ -172,23 +172,23 @@ def prepare(ui: Ui, repo: Git, host: Host | None, base: str, ticket_id: str | No
         repo("fetch", "-q", "origin", base)
         merge_base = repo("merge-base", "HEAD", f"origin/{base}")
         if not repo("rev-list", f"{merge_base}..HEAD"):
-            raise ShipError(f"no commits ahead of origin/{base}")
+            raise DeliverError(f"no commits ahead of origin/{base}")
         # Three dots: the diff from where the branch last met the base, so a merge of the base doesn't show up in it.
         return Change(diff_range=f"origin/{base}...HEAD", ticket=ticket.result(), context=context)
 
 
 def keep_fixes(repo: Git, branch: str, start: str, head: str) -> str | None:
-    """Puts the commits ship added in its worktree onto the branch. Only fast-forwards, and only while the
-    branch is still checked out where ship started. Otherwise they go to `ship/<branch>`.
-    Returns what it did, None if ship added nothing."""
+    """Puts the commits deliver added in its worktree onto the branch. Only fast-forwards, and only while the
+    branch is still checked out where deliver started. Otherwise they go to `deliver/<branch>`.
+    Returns what it did, None if deliver added nothing."""
     added = repo.subjects(f"{start}..{head}")
     if not added:
         return None
-    summary = f"ship added {len(added)} commit(s)"
+    summary = f"deliver added {len(added)} commit(s)"
     unmoved = repo.try_("symbolic-ref", "--short", "HEAD") == branch and repo("rev-parse", "HEAD") == start
     if unmoved and repo.try_("merge", "--ff-only", "-q", head) is not None:
         return f"{summary} to {branch}"
-    aside = f"ship/{branch}"
+    aside = f"deliver/{branch}"
     repo("branch", "-f", aside, head)
     return (
         f"{summary}, but they can't go onto {branch}: it moved or uncommitted changes are in the way. "
@@ -201,7 +201,7 @@ def untested_warning(detection: Detection, host: Host | None, config: Config, ci
     if not detection.tests_in_ci or ci_checks:
         return None
     if host is None:
-        reason = "git-ship can't watch CI on this host"
+        reason = "git-deliver can't watch CI on this host"
     elif config.ci_timeout_minutes <= 0:
         reason = "watching CI is disabled (ci_timeout_minutes: 0)"
     else:
@@ -234,7 +234,7 @@ def _fetch_ticket(host: Host | None, ticket_id: str | None) -> Ticket | None:
     if ticket_id is None:
         return None
     if host is None:
-        raise ShipError("--ticket needs a GitHub or Azure DevOps remote")
+        raise DeliverError("--ticket needs a GitHub or Azure DevOps remote")
     return host.fetch_ticket(ticket_id)
 
 
@@ -265,7 +265,7 @@ def prompt_decision(ui: Ui, findings: Sequence[Finding]) -> list[Answer]:
                 case "k":
                     answers.append(None)
                 case "a":
-                    raise ShipError("aborted")
+                    raise DeliverError("aborted")
                 case "d":
                     ui.log(finding.explained(number))
                     continue
@@ -280,7 +280,7 @@ def given_answers(findings: Sequence[Finding], given: dict[int, str], keep_rest:
     count = sum(finding.needs_user for finding in findings)
     unknown = sorted(set(given) - set(range(1, count + 1)))
     if unknown:
-        raise ShipError(f"no finding [ask-user #{unknown[0]}], there are {count}")
+        raise DeliverError(f"no finding [ask-user #{unknown[0]}], there are {count}")
     missing = [number for number in range(1, count + 1) if number not in given]
     if missing and not keep_rest:
         raise NeedsDecision(f"no answer for [ask-user {', '.join(f'#{n}' for n in missing)}] - add --answer or --keep-asks")
@@ -289,7 +289,7 @@ def given_answers(findings: Sequence[Finding], given: dict[int, str], keep_rest:
 
 
 def needs_decision(findings: Sequence[Finding]) -> list[Answer]:
-    """Without a terminal, e.g. under the /ship skill: lists the questions in full for whoever relays them."""
+    """Without a terminal, e.g. under the /deliver skill: lists the questions in full for whoever relays them."""
     asks = [finding for finding in findings if finding.needs_user]
     questions = "\n\n".join(finding.explained(number) for number, finding in enumerate(asks, 1))
     raise NeedsDecision(
@@ -301,9 +301,9 @@ def needs_decision(findings: Sequence[Finding]) -> list[Answer]:
 def _current_branch(repo: Git, config: Config) -> str:
     branch = repo.try_("symbolic-ref", "--short", "HEAD")
     if branch is None:
-        raise ShipError("not on a branch")
+        raise DeliverError("not on a branch")
     if branch == config.base:
-        raise ShipError(f"you are on the base branch '{config.base}'")
+        raise DeliverError(f"you are on the base branch '{config.base}'")
     if not repo.is_clean():
-        raise ShipError("uncommitted changes - commit them first")
+        raise DeliverError("uncommitted changes - commit them first")
     return branch

@@ -89,7 +89,7 @@ class Ticket:
 
 @dataclass(frozen=True)
 class Change:
-    """What is being shipped, as the agents need to know it."""
+    """What is being delivered, as the agents need to know it."""
 
     diff_range: str
     ticket: Ticket | None

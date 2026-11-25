@@ -1,4 +1,4 @@
-"""Settings live in `.git/ship.json`: per clone, never committed. Example:
+"""Settings live in `.git/deliver.json`: per clone, never committed. Example:
 
     {
       "checks": ["npm ci", "npm run lint", "npm test"],   detected by claude, see checks.py
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .git import Git
-from .shell import ShipError
+from .shell import DeliverError
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,16 @@ class Config:
 
 def config_path(repo: Git) -> Path:
     # The common dir is shared by all worktrees of the clone.
-    return Path(repo("rev-parse", "--path-format=absolute", "--git-common-dir")) / "ship.json"
+    common = Path(repo("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    _adopt_old_files(common)
+    return common / "deliver.json"
+
+
+def _adopt_old_files(common: Path) -> None:
+    """git-deliver was called git-ship: takes over the files it left in clones that used it."""
+    for old, new in (("ship.json", "deliver.json"), ("ship-state.json", "deliver-state.json")):
+        if (common / old).exists() and not (common / new).exists():
+            (common / old).rename(common / new)
 
 
 def read_config_file(path: Path) -> dict[str, Any]:
@@ -37,9 +46,9 @@ def read_config_file(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text())
     except json.JSONDecodeError as error:
-        raise ShipError(f"{path} is not valid JSON: {error}") from error
+        raise DeliverError(f"{path} is not valid JSON: {error}") from error
     if not isinstance(data, dict):
-        raise ShipError(f"{path} must contain a JSON object")
+        raise DeliverError(f"{path} must contain a JSON object")
     return data
 
 
@@ -58,12 +67,12 @@ def load_config(repo: Git, data: dict[str, Any]) -> Config:
 def _default_base(repo: Git) -> str:
     head = repo.try_("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if head is None:
-        raise ShipError('can\'t detect the base branch, set "base" in .git/ship.json')
+        raise DeliverError('can\'t detect the base branch, set "base" in .git/deliver.json')
     return head.removeprefix("origin/")
 
 
 def _number(data: dict[str, Any], key: str, default: int, minimum: int) -> int:
     value = data.get(key, default)
     if not isinstance(value, int) or value < minimum:
-        raise ShipError(f'"{key}" in .git/ship.json must be a number >= {minimum}, got {value!r}')
+        raise DeliverError(f'"{key}" in .git/deliver.json must be a number >= {minimum}, got {value!r}')
     return value

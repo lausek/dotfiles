@@ -11,7 +11,7 @@ from .git import Git
 from .hosts import Host
 from .memory import Memory, Reviewed
 from .models import Assessment, Change, Check, Detection, Finding
-from .shell import ShipError
+from .shell import DeliverError
 from .ui import PlannedStep, Ui
 
 Answer = str | None
@@ -27,7 +27,7 @@ CI_LOG_LINES = 300
 CONFLICT_MARKERS = ("<<<<<<< ", "||||||| ", ">>>>>>> ")
 
 
-class MergeConflict(ShipError):
+class MergeConflict(DeliverError):
     """The PR has merge conflicts with its base, so its CI doesn't run."""
 
 
@@ -85,13 +85,13 @@ class Target:
 
 
 @dataclass(frozen=True)
-class Shipped:
+class Delivered:
     detection: Detection
     ci_checks: list[Check]
     """The CI checks that passed, empty if none showed up or CI wasn't watched."""
 
 
-def ship_pipeline(run: Run, target: Target, clock: Clock = SYSTEM_CLOCK) -> Shipped:
+def deliver_pipeline(run: Run, target: Target, clock: Clock = SYSTEM_CLOCK) -> Delivered:
     """merge -> detect checks -> review -> checks -> push -> PR -> CI. A step that fixes something commits
     the fix and starts the pipeline over from the top."""
     kept = run.memory.kept()
@@ -107,10 +107,10 @@ def ship_pipeline(run: Run, target: Target, clock: Clock = SYSTEM_CLOCK) -> Ship
     raise AssertionError("unreachable")
 
 
-def _attempt(run: Run, target: Target, kept: list[Finding], conflicts_expected: bool, clock: Clock) -> Shipped:
+def _attempt(run: Run, target: Target, kept: list[Finding], conflicts_expected: bool, clock: Clock) -> Delivered:
     if not merge_step(run, fetch=conflicts_expected):
         if conflicts_expected:
-            raise ShipError(f"the PR reports merge conflicts, but origin/{run.base} merges cleanly here - check the PR yourself")
+            raise DeliverError(f"the PR reports merge conflicts, but origin/{run.base} merges cleanly here - check the PR yourself")
         run.ui.skip("merge", "no conflicts")
 
     detection = target.resolve_checks()
@@ -127,14 +127,14 @@ def _attempt(run: Run, target: Target, kept: list[Finding], conflicts_expected: 
     if target.host is None:
         run.ui.skip("pr", "unknown host, open it yourself")
         run.ui.skip("ci", "unknown host")
-        return Shipped(detection, [])
+        return Delivered(detection, [])
 
     run.ui.start("pr", "pull request")
     run.ui.done("pr", target.open_pr(assessment))
     if target.ci_timeout <= 0:
         run.ui.skip("ci", "disabled (ci_timeout_minutes: 0)")
-        return Shipped(detection, [])
-    return Shipped(detection, ci_step(run, target.host, target.branch, target.ci_timeout, clock))
+        return Delivered(detection, [])
+    return Delivered(detection, ci_step(run, target.host, target.branch, target.ci_timeout, clock))
 
 
 def plan(base: str, branch: str, checks: Sequence[str] | None) -> list[PlannedStep]:
@@ -163,7 +163,7 @@ def merge_step(run: Run, fetch: bool) -> bool:
     and the agent resolves the conflicts. A clean merge is left to the host, the branch stays as it is.
     Returns whether it merged.
 
-    The base is fetched once when ship starts. `fetch` fetches it again, for when the PR reported conflicts:
+    The base is fetched once when deliver starts. `fetch` fetches it again, for when the PR reported conflicts:
     the base moved since."""
     base = f"origin/{run.base}"
     if fetch:
@@ -190,7 +190,7 @@ def merge_step(run: Run, fetch: bool) -> bool:
             break
         if round > run.rounds:
             run.worktree("merge", "--abort")
-            raise ShipError(f"merge conflicts with {base} still unresolved after {run.rounds} rounds: {', '.join(remaining)}")
+            raise DeliverError(f"merge conflicts with {base} still unresolved after {run.rounds} rounds: {', '.join(remaining)}")
         conflicted = remaining
     # Committed even without content changes: the merge commit makes the base a parent, which resolves the PR.
     # The pipeline goes on with the review, which sees the merge as part of the change.
@@ -363,7 +363,7 @@ def ci_step(run: Run, host: Host, branch: str, timeout: float, clock: Clock = SY
     names = ", ".join(check.name for check in failed)
     run.ui.details("ci", [f"[failed] {check.name}" for check in failed])
     if run.attempt >= run.attempts:
-        raise ShipError(f"CI still failing after {run.rounds} fix rounds")
+        raise DeliverError(f"CI still failing after {run.rounds} fix rounds")
     run.ui.status("fetching the logs")
     logs = "\n\n".join(f"# {check.name}\n{_tail(host.failure_log(check), CI_LOG_LINES)}" for check in failed)
     commit_fix(
@@ -391,7 +391,7 @@ def wait_for_checks(host: Host, branch: str, head: str, timeout: float, ui: Ui, 
         if not checks and elapsed > CI_NO_CHECKS_GRACE_SECONDS:
             return []
         if elapsed > timeout:
-            raise ShipError(f"CI still running after {int(timeout // 60)} min - check the PR yourself")
+            raise DeliverError(f"CI still running after {int(timeout // 60)} min - check the PR yourself")
 
         status = _ci_status(checks)
         if status != last_status:
@@ -404,7 +404,7 @@ def commit_fix(run: Run, problem: str, status: str, message: str, instructions: 
     """Lets the agent fix and commits the result, for the pipeline to start over with. Gives up with `problem`
     when the pipeline already started over as often as it may."""
     if run.attempt >= run.attempts:
-        raise ShipError(f"{problem} after {run.rounds} fix rounds")
+        raise DeliverError(f"{problem} after {run.rounds} fix rounds")
     run.ui.status(status)
     untracked_before = run.worktree.untracked()
     run.agent.fix(instructions)
@@ -414,7 +414,7 @@ def commit_fix(run: Run, problem: str, status: str, message: str, instructions: 
 def _commit(wt: Git, untracked_before: set[str], message: str) -> None:
     _stage(wt, untracked_before)
     if not wt.has_staged_changes():
-        raise ShipError(f"the agent made no changes for: {message}")
+        raise DeliverError(f"the agent made no changes for: {message}")
     wt("commit", "-q", "-m", message)
 
 

@@ -4,11 +4,11 @@ import time
 from pathlib import Path
 
 
-class ShipError(Exception):
+class DeliverError(Exception):
     pass
 
 
-class NeedsDecision(ShipError):
+class NeedsDecision(DeliverError):
     """Stopped on findings only a human can decide on. Exits with code 2."""
 
 
@@ -22,7 +22,7 @@ def run(*args: str, cwd: Path | None = None) -> str:
     result = _run(args, cwd)
     if result.returncode != 0:
         output = result.stderr.strip() or result.stdout.strip()
-        raise ShipError(f"`{' '.join(args[:3])} ...` failed:\n{output}")
+        raise DeliverError(f"`{' '.join(args[:3])} ...` failed:\n{output}")
     return result.stdout.strip()
 
 

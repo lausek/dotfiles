@@ -1,4 +1,4 @@
-"""How git-ship shows its progress: a live step list on a terminal (tui.py), otherwise a plain log."""
+"""How git-deliver shows its progress: a live step list on a terminal (tui.py), otherwise a plain log."""
 
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -50,7 +50,7 @@ class Ui(Protocol):
 
 
 class PlainUi:
-    """A log of the steps as they happen. This is what the /ship skill reads."""
+    """A log of the steps as they happen. This is what the /deliver skill reads."""
 
     @contextmanager
     def session(self) -> Iterator[None]:
