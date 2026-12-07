@@ -550,7 +550,7 @@ class GivenAnswersTest(unittest.TestCase):
 class HelpersTest(unittest.TestCase):
     def test_pr_body_starts_with_review_depth_and_ends_with_kept(self):
         pr = with_assessment(PullRequest("t", "body"), Assessment("high", "rewrites auth.", [DECISION]))
-        self.assertTrue(pr.body.startswith("> 🚨 **High risk** - needs an in-depth review before merging. rewrites auth."))
+        self.assertTrue(pr.body.startswith("> 🚨 **High risk**: rewrites auth."))
         self.assertTrue(pr.body.endswith("- m.py:5 - should this raise?"))
 
     def test_warns_when_tests_left_to_ci_did_not_run(self):

@@ -123,7 +123,10 @@ Then assess how carefully a human has to review the full change before merging:
 - 'low': well-bounded, mostly cosmetic or straightforward with little ambiguity. A quick look is enough.
 - 'medium': touches behavior that matters, safe to merge once the risky parts were checked.
 - 'high': fundamental, risky or ambiguous. Must not be merged without an in-depth review.
-risk_rationale is one sentence explaining the level and where a reviewer should look."""
+risk_rationale heads the PR description next to the level. Write it for the reviewer, at most 15 words:
+what could break and where to look, or for 'low' why there is little to check. Don't restate the level,
+don't tell the reviewer to be careful, no file names unless needed to find the spot.
+E.g. "retries in the sync job could send the same email twice" or "copy changes only"."""
         if change.ticket:
             prompt += f"""
 
